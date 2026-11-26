@@ -50,6 +50,13 @@
 // 1 (bounds start at 0), or mapped by a frame given to `build_append`;
 // `build` returns the scale and origin back to source units. A piece is
 // listed in every row it crosses.
+//
+// `pieces_append` writes a record without a grid, for a consumer that
+// integrates the pieces itself, in the same shape units: [0] 0 (no
+// columns, which `has_grid` tells), [1] the piece count, [2..5] and [7] 0,
+// [6] HEADER, the bounds as above, then the monotone pieces, six f32 each
+// (not cut at columns). No reader takes it; `grid_append` makes a shape
+// of it.
 package curves
 
 import "core:math"
@@ -308,10 +315,67 @@ Frame :: struct {
 // unless the curves lie inside it (origin to origin + extent on both axes),
 // and the bounds are the curves' own in that frame.
 build_append :: proc(b: ^Builder, out: ^[dynamic]u32, search := true, frame: Maybe(Frame) = nil) -> (origin: Vec2, extent: f32, ok: bool) {
-	close(b)
-	if len(b.curves) == 0 {
-		return
+	start, size: Vec2
+	origin, extent, start, size = mono_pieces(b, frame) or_return
+	if !build_grid(b, out, search, b.outline, start, size) {
+		return {}, 0, false
 	}
+	return origin, extent, true
+}
+
+// `build_append` without the grid: the curves' monotone pieces in the
+// shape units `build_append` maps them to (with `frame` as there), as the
+// record the layout above describes, for a consumer that integrates them
+// itself, or makes the shape later with `grid_append`. False, with `out`
+// unchanged, where `build_append` is.
+pieces_append :: proc(b: ^Builder, out: ^[dynamic]u32, frame: Maybe(Frame) = nil) -> (origin: Vec2, extent: f32, ok: bool) {
+	start, size: Vec2
+	origin, extent, start, size = mono_pieces(b, frame) or_return
+	mono := b.scratch.mono[:]
+	n := HEADER + 6 * len(mono)
+	base := len(out)
+	grow(out, n)
+	if resize(out, base + n) != nil {
+		return {}, 0, false
+	}
+	d := out[base:]
+	d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7] = 0, u32(len(mono)), 0, 0, 0, 0, HEADER, 0
+	d[8], d[9], d[10], d[11] = transmute(u32)start.x, transmute(u32)start.y, transmute(u32)size.x, transmute(u32)size.y
+	copy(d[HEADER:], slice.reinterpret([]u32, mono))
+	return origin, extent, true
+}
+
+// Whether one shape's `words` hold a grid: false for `pieces_append`'s.
+has_grid :: #force_inline proc "contextless" (words: []u32) -> bool {
+	return words[0] != 0
+}
+
+// The shape of a `pieces_append` record, appended to `out`: the words
+// `build_append` writes for the same curves without `search`, and without
+// an outline (the record keeps no contours). It uses `b`'s scratch only,
+// not its curves, and reads the record before writing, so the record may
+// lie in `out`. False, with `out` unchanged, for words that aren't such a
+// record.
+grid_append :: proc(b: ^Builder, pieces: []u32, out: ^[dynamic]u32) -> bool {
+	if len(pieces) < HEADER || has_grid(pieces) || pieces[6] != HEADER {
+		return false
+	}
+	n := int(pieces[1])
+	if n == 0 || len(pieces) < HEADER + 6 * n {
+		return false
+	}
+	s := &b.scratch
+	scratch_init(b)
+	clear(&s.mono)
+	append(&s.mono, ..slice.reinterpret([]Curve, pieces[HEADER:][:6 * n]))
+	start := Vec2{transmute(f32)pieces[8], transmute(f32)pieces[9]}
+	size := Vec2{transmute(f32)pieces[10], transmute(f32)pieces[11]}
+	return build_grid(b, out, false, false, start, size)
+}
+
+// The scratch arrays take the builder's allocator.
+@(private = "file")
+scratch_init :: proc(b: ^Builder) {
 	s := &b.scratch
 	if s.mono.allocator.procedure == nil {
 		alloc := b.curves.allocator
@@ -321,6 +385,20 @@ build_append :: proc(b: ^Builder, out: ^[dynamic]u32, search := true, frame: May
 		s.lists.allocator, s.junctions.allocator, s.steps.allocator, s.backdrop.allocator = alloc, alloc, alloc, alloc
 		s.hidden.allocator, s.drawn.allocator, s.outline_starts.allocator, s.outline_lists.allocator = alloc, alloc, alloc, alloc
 	}
+}
+
+// The builder's curves (closing the open contour) split monotone into
+// `b.scratch.mono` and mapped to shape units, by their bounds or by
+// `frame`, with the map and the bounds in shape units. False when there
+// are none, they span nothing or aren't finite, or leave the frame.
+@(private = "file")
+mono_pieces :: proc(b: ^Builder, frame: Maybe(Frame)) -> (origin: Vec2, extent: f32, start, size: Vec2, ok: bool) {
+	close(b)
+	if len(b.curves) == 0 {
+		return
+	}
+	s := &b.scratch
+	scratch_init(b)
 	clear(&s.mono)
 	for c in b.curves {
 		split_monotone(c, &s.mono)
@@ -355,7 +433,16 @@ build_append :: proc(b: ^Builder, out: ^[dynamic]u32, search := true, frame: May
 	for &c in mono {
 		c = {(c.p1 - origin) * inv, (c.p2 - origin) * inv, (c.p3 - origin) * inv}
 	}
-	start, size := (lo - origin) * inv, (hi - origin) * inv
+	return origin, extent, (lo - origin) * inv, (hi - origin) * inv, true
+}
+
+// The grid and words of the monotone pieces in `b.scratch.mono`, in shape
+// units with bounds `start` and `size`, appended to `out` (unchanged when
+// false); with `outline`, the lists `hairline` reads, from `b`'s curves.
+@(private = "file")
+build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start, size: Vec2) -> bool {
+	s := &b.scratch
+	mono := s.mono[:]
 
 	// The grid: the cell size (of n per unit) keeping the fullest cell
 	// smallest, fewer cells on a tie.
@@ -526,18 +613,18 @@ build_append :: proc(b: ^Builder, out: ^[dynamic]u32, search := true, frame: May
 	}
 
 	// The outline goes after the pieces.
-	outline: []u32
-	if b.outline {
-		outline = outline_lists(b, pieces, places, ch, nx, ny)
+	drawn: []u32
+	if outline {
+		drawn = outline_lists(b, pieces, places, ch, nx, ny)
 	}
 	n := HEADER + 4 * cells + len(lists) + 2 * kept + 6 * len(pieces)
-	if b.outline {
-		n += 2 * cells + len(outline)
+	if outline {
+		n += 2 * cells + len(drawn)
 	}
 	base := len(out)
 	grow(out, n)
 	if resize(out, base + n) != nil {
-		return
+		return false
 	}
 	d := out[base:]
 	d[0], d[1] = u32(nx), u32(ny)
@@ -566,16 +653,16 @@ build_append :: proc(b: ^Builder, out: ^[dynamic]u32, search := true, frame: May
 		copy(d[at:][:6], w[:])
 		at += 6
 	}
-	if b.outline {
+	if outline {
 		d[4] = u32(at)
 		spans := s.outline_starts[:]
 		list_at := at + 2 * cells
 		for k in 0 ..< cells {
 			d[at + 2 * k], d[at + 2 * k + 1] = u32(list_at + spans[k]), u32(spans[k + 1] - spans[k])
 		}
-		copy(d[list_at:], outline)
+		copy(d[list_at:], drawn)
 	}
-	return origin, extent, true
+	return true
 }
 
 // Each cell's list of the pieces an outline draws (`s.outline_starts`

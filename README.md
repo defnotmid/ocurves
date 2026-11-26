@@ -18,7 +18,11 @@ shapes and text in 3D.
   shape as one block of 32-bit words:
   quadratic pieces, each monotone in x and y, cut into the columns of a grid
   of cells, each cell listing its pieces and its backdrop (the winding
-  number right of it), in time linear in the pieces. Reading the words:
+  number right of it), in time linear in the pieces. `pieces_append`
+  writes only the monotone pieces, in the same shape units and without the
+  grid, for a consumer that integrates them itself. `grid_append` later
+  makes that record into the words `build_append` writes without `search`,
+  and `has_grid` tells the two apart. Reading the words:
   `coverage` of a box footprint, `coverage_affine` of any parallelogram,
   `coverage_jacobian` from a 3D footprint's Jacobian, `winding` at a point,
   `bounds` and `hairline` (the contours as thin lines); `marker` covers a pixel by a

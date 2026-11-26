@@ -2,6 +2,7 @@ package curves
 
 import "core:mem"
 import "core:math"
+import "core:math/rand"
 import "core:fmt"
 import "core:slice"
 import "core:strings"
@@ -895,4 +896,127 @@ test_build_append_frame :: proc(t: ^testing.T) {
 test_glsl_format :: proc(t: ^testing.T) {
 	// The GLSL twin's layout number is the package's.
 	testing.expect(t, strings.contains(GLSL, fmt.tprintf("\n#define CURVES_FORMAT %v\n", FORMAT)))
+}
+
+// One to three contours of three to eight lines, quadratics and cubics in
+// [10, 90]^2, each closed or left open.
+@(private = "file")
+random_shape :: proc(b: ^Builder, r: rand.Generator) {
+	point :: proc(r: rand.Generator) -> Vec2 {return {10 + 80 * rand.float32(r), 10 + 80 * rand.float32(r)}}
+	builder_reset(b)
+	for _ in 0 ..< 1 + rand.int_max(3, r) {
+		move_to(b, point(r))
+		for _ in 0 ..< 3 + rand.int_max(6, r) {
+			switch rand.int_max(3, r) {
+			case 0:
+				line_to(b, point(r))
+			case 1:
+				quad_to(b, point(r), point(r))
+			case:
+				cubic_to(b, point(r), point(r), point(r))
+			}
+		}
+		if rand.int_max(2, r) == 0 {
+			close(b)
+		} else {
+			end_open(b)
+		}
+	}
+}
+
+@(test)
+test_pieces_append :: proc(t: ^testing.T) {
+	// A record of the pieces, and the shape made of it: build_append's words
+	// without search, in the curves' own frame or a given one, word for word.
+	state := rand.create(0x0c0ffee)
+	r := rand.default_random_generator(&state)
+	b, g: Builder
+	defer builder_destroy(&b)
+	defer builder_destroy(&g)
+	words, pieces, shape: [dynamic]u32
+	defer delete(words)
+	defer delete(pieces)
+	defer delete(shape)
+	for k in 0 ..< 200 {
+		f: Maybe(Frame) = Frame{{-20, 5}, 130} if k % 2 == 1 else nil
+		random_shape(&b, r)
+		// With an outline half the time: the record keeps none, so the
+		// shape made of it matches the words built without one.
+		b.outline = k % 4 >= 2
+		clear(&words)
+		clear(&pieces)
+		clear(&shape)
+		// Records and shapes are appended after what's there.
+		append(&pieces, 7, 7, 7)
+		append(&shape, 9)
+		po, pe, pok := pieces_append(&b, &pieces, f)
+		b.outline = false
+		o, e, ok := build_append(&b, &words, false, f)
+		testing.expect(t, ok && pok)
+		testing.expect(t, po == o && pe == e)
+		testing.expect(t, slice.equal(pieces[:3], []u32{7, 7, 7}))
+		record := pieces[3:]
+		n := int(record[1])
+		testing.expect(t, !has_grid(record) && has_grid(words[:]))
+		testing.expect(t, record[0] == 0 && record[6] == HEADER && len(record) == HEADER + 6 * n)
+		// The bounds are the shape's.
+		testing.expect(t, slice.equal(record[8:12], words[8:12]))
+		// Every piece is monotone, inside the bounds.
+		x0, y0, x1, y1 := bounds(record)
+		for c in slice.reinterpret([]Curve, record[HEADER:]) {
+			for p in ([3]Vec2{c.p1, c.p2, c.p3}) {
+				testing.expect(t, x0 <= p.x && p.x <= x1 && y0 <= p.y && p.y <= y1)
+			}
+			testing.expect(t, min(c.p1.x, c.p3.x) <= c.p2.x && c.p2.x <= max(c.p1.x, c.p3.x))
+			testing.expect(t, min(c.p1.y, c.p3.y) <= c.p2.y && c.p2.y <= max(c.p1.y, c.p3.y))
+		}
+		// g has curves of its own, which grid_append neither reads nor
+		// changes.
+		builder_reset(&g)
+		square(&g, 0, 0, 1, 1)
+		testing.expect(t, grid_append(&g, record, &shape))
+		testing.expect(t, shape[0] == 9)
+		testing.expectf(t, slice.equal(shape[1:], words[:]), "shape %v (framed %v) differs from build_append's", k, f != nil)
+		testing.expect_value(t, len(g.curves), 4)
+	}
+}
+
+@(test)
+test_pieces_append_refuses :: proc(t: ^testing.T) {
+	// pieces_append is false where build_append is, grid_append for words
+	// that aren't a record, and neither touches `out` then.
+	b: Builder
+	defer builder_destroy(&b)
+	out: [dynamic]u32
+	defer delete(out)
+	append(&out, 5)
+	_, _, ok := pieces_append(&b, &out)
+	testing.expect(t, !ok)
+	square(&b, 10, 10, 20, 20)
+	_, _, ok = pieces_append(&b, &out, Frame{{15, 10}, 100})
+	testing.expect(t, !ok)
+	testing.expect_value(t, len(out), 1)
+	builder_reset(&b)
+	square(&b, 10, 10, 20, 20)
+	words, _, _, built := build(&b, search = false)
+	testing.expect(t, built)
+	defer delete(words)
+	record: [dynamic]u32
+	defer delete(record)
+	_, _, ok = pieces_append(&b, &record)
+	testing.expect(t, ok)
+	testing.expect(t, !grid_append(&b, words, &out))
+	testing.expect(t, !grid_append(&b, record[:HEADER - 1], &out))
+	testing.expect(t, !grid_append(&b, record[:len(record) - 1], &out))
+	testing.expect_value(t, len(out), 1)
+	testing.expect(t, grid_append(&b, record[:], &out))
+	testing.expect(t, slice.equal(out[1:], words))
+	// A record in `out` itself, which appending may move.
+	clear(&out)
+	_, _, ok = pieces_append(&b, &out)
+	testing.expect(t, ok)
+	shrink(&out)
+	at := len(out)
+	testing.expect(t, grid_append(&b, out[:], &out))
+	testing.expect(t, slice.equal(out[at:], words))
 }
