@@ -31,8 +31,9 @@
 //	[0] columns nx                [1] rows ny
 //	[2] cell width (f32)          [3] cell height (f32)
 //	[4] word offset of the outline, 0 for none
-//	[5] 0 (reserved)
-//	[6] word offset past the cells' lists [7] 0 (reserved)
+//	[5] the horizontal pieces' count
+//	[6] word offset past the cells' lists: of the horizontal pieces
+//	[7] the pieces' count, horizontal ones too (`piece_count`)
 //	[8..11] bounds min x, min y, max x, max y (f32)
 //	[12..] each cell, row by row: word offset of its list, piece count,
 //	       backdrop at its bottom (i32), step count; then each cell's
@@ -40,12 +41,14 @@
 //	       within the box of p1 and p3), and right after them its steps
 //	       (y f32, change i32: the backdrop is the bottom value plus the
 //	       changes at or below y).
+//	[[6]..] the horizontal pieces, which no cell lists (they add nothing
+//	       to coverage), six f32 each as above: for `pieces_next`, whose
+//	       consumer may map them to a slant.
 //	[outline..] when built with one (`hairline` reads it): each cell's
 //	       word offset of its outline list and its count, then the lists:
 //	       the word offsets of the pieces the contours draw (entries of
-//	       the cells' lists), horizontal ones too, without the edges that
-//	       only close contours left open (the fill's); then the horizontal
-//	       pieces, which no cell lists, six f32 each as above.
+//	       the cells' lists and the horizontal ones), without the edges
+//	       that only close contours left open (the fill's).
 //
 // Cell (i, j) spans x in [i, i + 1] * width, y in [j, j + 1] * height;
 // pieces are in shape units: the source scaled so the shape's larger side is
@@ -57,10 +60,14 @@
 //
 // `pieces_append` writes a record without a grid, for a consumer that
 // integrates the pieces itself, in the same shape units: [0] 0 (no
-// columns, which `has_grid` tells), [1] the piece count, [2..5] and [7] 0,
-// [6] HEADER, the bounds as above, then the monotone pieces, six f32 each
-// (not cut at columns). No reader takes it; `grid_append` makes a shape
-// of it.
+// columns, which `has_grid` tells), [1] the piece count, [2..5] 0, [6]
+// HEADER, [7] the piece count again, the bounds as above, then the
+// monotone pieces, six f32 each (p1, p2, p3; not cut at columns). No
+// coverage reader takes it; `grid_append` makes a shape of it.
+//
+// `pieces_of` and `pieces_next` give a shape's pieces once each, a record's
+// or a grid's alike, each with its word offset, which `piece_in` reads
+// again: for a consumer that integrates them itself.
 package curves
 
 import "core:math"
@@ -347,7 +354,7 @@ pieces_append :: proc(b: ^Builder, out: ^[dynamic]u32, frame: Maybe(Frame) = nil
 		return {}, 0, false
 	}
 	d := out[base:]
-	d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7] = 0, u32(len(mono)), 0, 0, 0, 0, HEADER, 0
+	d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7] = 0, u32(len(mono)), 0, 0, 0, 0, HEADER, u32(len(mono))
 	d[8], d[9], d[10], d[11] = transmute(u32)start.x, transmute(u32)start.y, transmute(u32)size.x, transmute(u32)size.y
 	copy(d[HEADER:], slice.reinterpret([]u32, mono))
 	return origin, extent, true
@@ -355,8 +362,9 @@ pieces_append :: proc(b: ^Builder, out: ^[dynamic]u32, frame: Maybe(Frame) = nil
 
 // Whether `words` are a shape a reader can be given: a grid (not a
 // `pieces_append` record) of 1 to MAX_CELLS columns and rows whose header,
-// cells, lists, steps and outline (offsets and entries) lie within them, so
-// that every read of them does. Their values aren't checked.
+// cells, lists, steps, horizontal pieces and outline (offsets and entries)
+// lie within them, so that every read of them does. Their values aren't
+// checked.
 valid :: proc "contextless" (words: []u32) -> bool {
 	n := u64(len(words))
 	if n < HEADER || !has_grid(words) {
@@ -376,10 +384,14 @@ valid :: proc "contextless" (words: []u32) -> bool {
 			return false
 		}
 	}
+	pieces_end := lists + 6 * u64(words[5])
+	if pieces_end > n {
+		return false
+	}
 	if outline == 0 {
 		return true
 	}
-	if outline < lists || outline + 2 * cells > n {
+	if outline < pieces_end || outline + 2 * cells > n {
 		return false
 	}
 	for k in 0 ..< cells {
@@ -422,6 +434,80 @@ grid_append :: proc(b: ^Builder, pieces: []u32, out: ^[dynamic]u32) -> bool {
 	start := Vec2{transmute(f32)pieces[8], transmute(f32)pieces[9]}
 	size := Vec2{transmute(f32)pieces[10], transmute(f32)pieces[11]}
 	return build_grid(b, out, false, false, start, size)
+}
+
+// ---- pieces, once each ------------------------------------------------------------
+
+// Walks a shape's pieces once each (`pieces_of`, `pieces_next`): a record's
+// in order; a grid's cell by cell, each piece in the first row that lists
+// it (a piece crossing rows has a copy in each, all in one column), then
+// its horizontal pieces.
+Pieces :: struct {
+	words:   []u32,
+	cell:    u32, // the cell being read (a grid's; past the last, its horizontal pieces)
+	at, end: u32, // the next entry's word offset, and one past the cell's (or the record's) last
+	// The line a piece's lower end is on or above in its own row (-inf in
+	// the first row).
+	floor:   f32,
+}
+
+pieces_of :: proc "contextless" (words: []u32) -> Pieces {
+	if !has_grid(words) {
+		return {words, 0, HEADER, HEADER + 6 * words[1], 0}
+	}
+	return {words, 0, words[HEADER], words[HEADER] + 6 * words[HEADER + 1], math.inf_f32(-1)}
+}
+
+// The next piece and its word offset (`piece_in` reads it again); false
+// after the last.
+pieces_next :: proc "contextless" (it: ^Pieces) -> (c: Curve, at: u32, ok: bool) {
+	w := it.words
+	if !has_grid(w) {
+		if it.at >= it.end {
+			return
+		}
+		at = it.at
+		it.at += 6
+		return piece_in(w, at), at, true
+	}
+	nx, ny := w[0], w[1]
+	for {
+		// A copy is the piece's own in the row its lower end is in, as
+		// build placed it (`row`): a later row's line is above that end.
+		for it.at < it.end {
+			at = it.at
+			it.at += 6
+			if min(transmute(f32)w[at + 1], transmute(f32)w[at + 3]) >= it.floor {
+				return piece_in(w, at), at, true
+			}
+		}
+		it.cell += 1
+		if it.cell > nx * ny {
+			return {}, 0, false
+		}
+		if it.cell == nx * ny {
+			it.at, it.end, it.floor = w[6], w[6] + 6 * w[5], math.inf_f32(-1)
+			continue
+		}
+		cell := HEADER + 4 * it.cell
+		it.at, it.end = w[cell], w[cell] + 6 * w[cell + 1]
+		j := it.cell / nx
+		it.floor = f32(j) * transmute(f32)w[3] if j > 0 else math.inf_f32(-1)
+	}
+}
+
+// The piece at word offset `at` (from `pieces_next`) of a record or a grid.
+piece_in :: #force_inline proc "contextless" (words: []u32, at: u32) -> Curve {
+	f := transmute([6]f32)[6]u32{words[at], words[at + 1], words[at + 2], words[at + 3], words[at + 4], words[at + 5]}
+	if has_grid(words) {
+		return {{f[0], f[1]}, {f[4], f[5]}, {f[2], f[3]}}
+	}
+	return {{f[0], f[1]}, {f[2], f[3]}, {f[4], f[5]}}
+}
+
+// How many pieces `pieces_next` gives.
+piece_count :: #force_inline proc "contextless" (words: []u32) -> int {
+	return int(words[7])
 }
 
 // The scratch arrays take the builder's allocator.
@@ -664,22 +750,21 @@ build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start
 		}
 	}
 
-	// The outline goes after the cells' lists: its lists give the entries
-	// the cells' lists hold, and horizontal pieces, which no cell lists,
-	// their own entries after them.
-	drawn: []u32
+	// The horizontal pieces, which no row lists, go after the cells' lists,
+	// and the outline after them: its lists give the entries both hold.
 	horizontal := 0
+	for at in places {
+		horizontal += 1 if at.j0 > at.j1 else 0
+	}
+	drawn: []u32
 	if outline {
 		drawn = outline_lists(b, pieces, places, ch, nx, ny)
-		for at, k in places {
-			horizontal += 1 if s.drawn[k] && at.j0 > at.j1 else 0
-		}
 		resize(&s.entries, len(pieces))
 		slice.zero(s.entries[:])
 	}
-	n := HEADER + 4 * cells + 6 * len(lists) + 2 * kept
+	n := HEADER + 4 * cells + 6 * len(lists) + 2 * kept + 6 * horizontal
 	if outline {
-		n += 2 * cells + len(drawn) + 6 * horizontal
+		n += 2 * cells + len(drawn)
 	}
 	base := len(out)
 	grow(out, n)
@@ -689,7 +774,7 @@ build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start
 	d := out[base:]
 	d[0], d[1] = u32(nx), u32(ny)
 	d[2], d[3] = transmute(u32)cw, transmute(u32)ch
-	d[4], d[5], d[7] = 0, 0, 0
+	d[4], d[5], d[7] = 0, u32(horizontal), u32(len(pieces))
 	d[8], d[9], d[10], d[11] = transmute(u32)start.x, transmute(u32)start.y, transmute(u32)size.x, transmute(u32)size.y
 	at := HEADER + 4 * cells
 	for k in 0 ..< cells {
@@ -709,6 +794,14 @@ build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start
 		}
 	}
 	d[6] = u32(at)
+	for place, p in places {
+		if place.j0 > place.j1 {
+			if outline {
+				s.entries[p] = u32(at)
+			}
+			at = entry(d, at, pieces[p])
+		}
+	}
 	if outline {
 		d[4] = u32(at)
 		spans := s.outline_starts[:]
@@ -716,12 +809,7 @@ build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start
 		for k in 0 ..< cells {
 			d[at + 2 * k], d[at + 2 * k + 1] = u32(list_at + spans[k]), u32(spans[k + 1] - spans[k])
 		}
-		at = list_at + len(drawn)
 		for p, i in drawn {
-			if s.entries[p] == 0 {
-				s.entries[p] = u32(at)
-				at = entry(d, at, pieces[p])
-			}
 			d[list_at + i] = s.entries[p]
 		}
 	}

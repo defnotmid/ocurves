@@ -24,7 +24,10 @@ shapes and text in 3D.
   grid, for a consumer that integrates them itself. `grid_append` later
   makes that record into the words `build_append` writes without `search`,
   and `has_grid` tells the two apart; `valid` checks words from elsewhere
-  before a reader is given them. Reading the words:
+  before a reader is given them. `pieces_of` / `pieces_next` give either's
+  pieces once each, with word offsets `piece_in` reads again
+  (`piece_count` of them), for a consumer that integrates them itself.
+  Reading the words:
   `coverage` of a box footprint, `coverage_affine` of any parallelogram,
   `coverage_jacobian` from a 3D footprint's Jacobian, `winding` at a point,
   `bounds` and `hairline` (the contours as thin lines); `marker` covers a pixel by a
@@ -99,10 +102,11 @@ FORMAT 2 lists each cell's pieces inline (FORMAT 1 listed indices into one
 array of them): a pixel's reads no longer wait on an index before each
 piece. On ovg's GPU shape passes (oksl v0.1.18) that took 22 to 23% less
 time on an RX 9070 XT (RADV) and 9 to 11% less on an M4, with the same
-coverage bit for bit, and the grids are smaller in total (x0.90 to x0.92
-without an outline over glyphs and four USGS topo maps' paths, x1.03 with
-one); a shape whose pieces each cross many rows grows (at worst x1.39 among
-those).
+coverage bit for bit. A grid also keeps its horizontal pieces (no cell
+lists them) for `pieces_next`, so the words are x0.94 of FORMAT 1's over
+four USGS topo maps' paths and x1.03 to x1.09 over glyphs (built without
+and with search); a shape of many horizontal edges, or of pieces crossing
+many rows, grows most (at worst x1.69 among those).
 
 ## Use
 

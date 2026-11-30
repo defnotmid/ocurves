@@ -252,7 +252,7 @@ test_format :: proc(t: ^testing.T) {
 		h = (h ~ u64(w)) * 0x100000001b3
 	}
 	testing.expect_value(t, FORMAT, 2)
-	testing.expectf(t, h == 0xf32780acbc660ea0, "words hash %x (%d words)", h, len(words))
+	testing.expectf(t, h == 0x6d03412d39845ddc, "words hash %x (%d words)", h, len(words))
 }
 
 @(test)
@@ -1053,6 +1053,7 @@ test_valid :: proc(t: ^testing.T) {
 			at, value: int,
 		}{
 			{6, int(n) + 1},     // the lists end past the words
+			{5, int(n)},         // horizontal pieces past the words
 			{1, 0},              // no rows
 			{0, MAX_CELLS + 1},  // too many columns
 			{full, int(w[6])},   // a cell's pieces past the lists' end
@@ -1080,5 +1081,93 @@ test_valid :: proc(t: ^testing.T) {
 			}
 		}
 		testing.expect(t, valid(w))
+	}
+}
+
+@(test)
+test_pieces_once :: proc(t: ^testing.T) {
+	// pieces_next gives a grid's pieces once each, the builder's own,
+	// horizontal ones too (their area the record's, rotated as well, where
+	// horizontal pieces add some), and a record's in order; piece_in reads
+	// each again at its offset, and piece_count says how many there are.
+	state := rand.create(0x0dd1ce)
+	r := rand.default_random_generator(&state)
+	b: Builder
+	defer builder_destroy(&b)
+	words, record: [dynamic]u32
+	defer delete(words)
+	defer delete(record)
+	got, want: [dynamic]Curve
+	defer delete(got)
+	defer delete(want)
+	area :: proc(c: Curve, turn := [2]f64{1, 0}) -> f64 {
+		// The integral of x dy along the quadratic, turned by `turn`.
+		at :: proc(p: Vec2, r: [2]f64) -> [2]f64 {
+			return {r.x * f64(p.x) - r.y * f64(p.y), r.y * f64(p.x) + r.x * f64(p.y)}
+		}
+		q1, q2, q3 := at(c.p1, turn), at(c.p2, turn), at(c.p3, turn)
+		x1, x2, x3 := q1.x, q2.x, q3.x
+		y1, y2, y3 := q1.y, q2.y, q3.y
+		a, bb, cc := x1 - 2 * x2 + x3, 2 * (x2 - x1), x1
+		d, e := y1 - 2 * y2 + y3, 2 * (y2 - y1)
+		return a * (d / 2 + e / 3) + bb * (2 * d / 3 + e / 2) + cc * (d + e)
+	}
+	less :: proc(x, y: Curve) -> bool {
+		u := transmute([6]u32)x
+		v := transmute([6]u32)y
+		for k in 0 ..< 6 {
+			if u[k] != v[k] {
+				return u[k] < v[k]
+			}
+		}
+		return false
+	}
+	for k in 0 ..< 200 {
+		f: Maybe(Frame) = Frame{{-20, 5}, 130} if k % 2 == 1 else nil
+		random_shape(&b, r)
+		b.outline = k % 4 >= 2
+		clear(&words)
+		clear(&record)
+		_, _, pok := pieces_append(&b, &record, f)
+		_, _, ok := build_append(&b, &words, k % 8 >= 4, f)
+		testing.expect(t, ok && pok)
+		// The builder's pieces.
+		clear(&want)
+		append(&want, ..b.scratch.pieces[:])
+		turn := [2]f64{0.6, 0.8}
+		w := words[:]
+		clear(&got)
+		ats := make(map[u32]bool, context.temp_allocator)
+		it := pieces_of(w)
+		grid_area, grid_turned: f64
+		for c, at in pieces_next(&it) {
+			testing.expect(t, !(at in ats))
+			ats[at] = true
+			testing.expect(t, HEADER + 4 * w[0] * w[1] <= at && at + 6 <= w[6] + 6 * w[5])
+			testing.expect(t, piece_in(w, at) == c)
+			append(&got, c)
+			grid_area += area(c)
+			grid_turned += area(c, turn)
+		}
+		testing.expectf(t, len(got) == piece_count(w) && len(got) == len(want), "shape %v: %v pieces, count %v, built %v", k, len(got), piece_count(w), len(want))
+		slice.sort_by(got[:], less)
+		slice.sort_by(want[:], less)
+		testing.expectf(t, slice.equal(got[:], want[:]), "shape %v's pieces aren't the builder's", k)
+		// The record's, in order, and the same area.
+		n := int(record[1])
+		testing.expect_value(t, piece_count(record[:]), n)
+		pieces := slice.reinterpret([]Curve, record[HEADER:])
+		rit := pieces_of(record[:])
+		m := 0
+		record_area, record_turned: f64
+		for c, at in pieces_next(&rit) {
+			testing.expect(t, at == u32(HEADER + 6 * m) && c == pieces[m] && piece_in(record[:], at) == c)
+			record_area += area(c)
+			record_turned += area(c, turn)
+			m += 1
+		}
+		testing.expect_value(t, m, n)
+		testing.expectf(t, abs(grid_area - record_area) <= 1e-5 * max(abs(record_area), 1e-3), "shape %v: area %v from the grid, %v from the record", k, grid_area, record_area)
+		testing.expectf(t, abs(grid_turned - record_turned) <= 1e-5 * max(abs(record_turned), 1e-3), "shape %v turned: area %v from the grid, %v from the record", k, grid_turned, record_turned)
 	}
 }
