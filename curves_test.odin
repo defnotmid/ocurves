@@ -251,8 +251,8 @@ test_format :: proc(t: ^testing.T) {
 	for w in words {
 		h = (h ~ u64(w)) * 0x100000001b3
 	}
-	testing.expect_value(t, FORMAT, 1)
-	testing.expectf(t, h == 0x590ae369e09ad64e, "words hash %x (%d words)", h, len(words))
+	testing.expect_value(t, FORMAT, 2)
+	testing.expectf(t, h == 0xf32780acbc660ea0, "words hash %x (%d words)", h, len(words))
 }
 
 @(test)
@@ -1019,4 +1019,66 @@ test_pieces_append_refuses :: proc(t: ^testing.T) {
 	at := len(out)
 	testing.expect(t, grid_append(&b, out[:], &out))
 	testing.expect(t, slice.equal(out[at:], words))
+}
+
+@(test)
+test_valid :: proc(t: ^testing.T) {
+	// Every shape built is valid, with or without search and an outline;
+	// a record isn't, nor words cut short or pointing past their end.
+	state := rand.create(0x5eed)
+	r := rand.default_random_generator(&state)
+	b: Builder
+	defer builder_destroy(&b)
+	words, record: [dynamic]u32
+	defer delete(words)
+	defer delete(record)
+	for k in 0 ..< 200 {
+		random_shape(&b, r)
+		b.outline = k % 2 == 1
+		clear(&words)
+		clear(&record)
+		_, _, ok := build_append(&b, &words, k % 4 >= 2)
+		_, _, pok := pieces_append(&b, &record)
+		testing.expect(t, ok && pok)
+		w := words[:]
+		testing.expectf(t, valid(w), "shape %v (outline %v) isn't valid", k, b.outline)
+		testing.expect(t, !valid(record[:]))
+		testing.expect(t, !valid(w[:len(w) - 1]))
+		n := u32(len(w))
+		full := HEADER
+		for w[full + 1] == 0 {
+			full += 4
+		}
+		cases := [?]struct {
+			at, value: int,
+		}{
+			{6, int(n) + 1},     // the lists end past the words
+			{1, 0},              // no rows
+			{0, MAX_CELLS + 1},  // too many columns
+			{full, int(w[6])},   // a cell's pieces past the lists' end
+		}
+		for c in cases {
+			keep := w[c.at]
+			w[c.at] = u32(c.value)
+			testing.expectf(t, !valid(w), "shape %v with [%v] = %v is valid", k, c.at, c.value)
+			w[c.at] = keep
+		}
+		if o := w[4]; o != 0 {
+			// An outline entry at the words' end.
+			at, count := w[o], w[o + 1]
+			for c in 0 ..< int(w[0] * w[1]) {
+				at, count = w[o + 2 * u32(c)], w[o + 2 * u32(c) + 1]
+				if count > 0 {
+					break
+				}
+			}
+			if count > 0 {
+				keep := w[at]
+				w[at] = n
+				testing.expect(t, !valid(w))
+				w[at] = keep
+			}
+		}
+		testing.expect(t, valid(w))
+	}
 }

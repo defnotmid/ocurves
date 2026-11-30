@@ -17,12 +17,14 @@ shapes and text in 3D.
   `build` / `build_append` (in its own frame or a given `Frame`) write the
   shape as one block of 32-bit words:
   quadratic pieces, each monotone in x and y, cut into the columns of a grid
-  of cells, each cell listing its pieces and its backdrop (the winding
-  number right of it), in time linear in the pieces. `pieces_append`
+  of cells, each cell listing its pieces (inline, so a pixel reads them
+  straight through) and its backdrop (the winding number right of it), in
+  time linear in the pieces. `pieces_append`
   writes only the monotone pieces, in the same shape units and without the
   grid, for a consumer that integrates them itself. `grid_append` later
   makes that record into the words `build_append` writes without `search`,
-  and `has_grid` tells the two apart. Reading the words:
+  and `has_grid` tells the two apart; `valid` checks words from elsewhere
+  before a reader is given them. Reading the words:
   `coverage` of a box footprint, `coverage_affine` of any parallelogram,
   `coverage_jacobian` from a 3D footprint's Jacobian, `winding` at a point,
   `bounds` and `hairline` (the contours as thin lines); `marker` covers a pixel by a
@@ -87,11 +89,20 @@ reads, and is bumped whenever a reader of one layout would misread the
 other's words (`test_format` pins one shape's words). `curves.GLSL` comes
 with the words from one package, so a shader compiled from it at load
 always matches them; it defines `CURVES_FORMAT` for a shader that wants to
-check what it was written against (`#if CURVES_FORMAT != 1` / `#error`).
+check what it was written against (`#if CURVES_FORMAT != 2` / `#error`).
 A renderer that commits shaders compiled ahead of time records the
 `FORMAT` it compiled them against and `#assert`s it equals
 `curves.FORMAT`, so it refuses to build against an ocurves its shaders
 would misread.
+
+FORMAT 2 lists each cell's pieces inline (FORMAT 1 listed indices into one
+array of them): a pixel's reads no longer wait on an index before each
+piece. On ovg's GPU shape passes (oksl v0.1.18) that took 22 to 23% less
+time on an RX 9070 XT (RADV) and 9 to 11% less on an M4, with the same
+coverage bit for bit, and the grids are smaller in total (x0.90 to x0.92
+without an outline over glyphs and four USGS topo maps' paths, x1.03 with
+one); a shape whose pieces each cross many rows grows (at worst x1.39 among
+those).
 
 ## Use
 

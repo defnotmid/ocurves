@@ -32,24 +32,28 @@
 //	[2] cell width (f32)          [3] cell height (f32)
 //	[4] word offset of the outline, 0 for none
 //	[5] 0 (reserved)
-//	[6] word offset of the curves [7] 0 (reserved)
+//	[6] word offset past the cells' lists [7] 0 (reserved)
 //	[8..11] bounds min x, min y, max x, max y (f32)
-//	[12..] each cell, row by row: word offset of its piece list, piece
-//	       count, backdrop at its bottom (i32), step count; then each
-//	       cell's list (piece indices) and right after it its steps (y f32,
-//	       change i32: the backdrop is the bottom value plus the changes at
-//	       or below y), and the pieces, six f32 each (p1, p2, p3; p2 within
-//	       the box of p1 and p3).
+//	[12..] each cell, row by row: word offset of its list, piece count,
+//	       backdrop at its bottom (i32), step count; then each cell's
+//	       list: its pieces, six f32 each (p1, p3, p2: the ends first; p2
+//	       within the box of p1 and p3), and right after them its steps
+//	       (y f32, change i32: the backdrop is the bottom value plus the
+//	       changes at or below y).
 //	[outline..] when built with one (`hairline` reads it): each cell's
 //	       word offset of its outline list and its count, then the lists:
-//	       the pieces the contours draw, horizontal ones too, without the
-//	       edges that only close contours left open (the fill's).
+//	       the word offsets of the pieces the contours draw (entries of
+//	       the cells' lists), horizontal ones too, without the edges that
+//	       only close contours left open (the fill's); then the horizontal
+//	       pieces, which no cell lists, six f32 each as above.
 //
 // Cell (i, j) spans x in [i, i + 1] * width, y in [j, j + 1] * height;
 // pieces are in shape units: the source scaled so the shape's larger side is
 // 1 (bounds start at 0), or mapped by a frame given to `build_append`;
 // `build` returns the scale and origin back to source units. A piece is
-// listed in every row it crosses.
+// listed, a copy in each, in every row it crosses: a pixel reads its cells'
+// pieces straight through, with no index to follow (FORMAT 1 listed
+// indices into one array of the pieces).
 //
 // `pieces_append` writes a record without a grid, for a consumer that
 // integrates the pieces itself, in the same shape units: [0] 0 (no
@@ -75,7 +79,7 @@ HEADER :: 12
 // to build (it #asserts the FORMAT it compiled them against).
 // test_format pins one shape's words: when they change, bump this if the
 // layout did. curves.glsl defines it as CURVES_FORMAT.
-FORMAT :: 1
+FORMAT :: 2
 // curves.glsl: the readers in GLSL ES 3.0 as oksl compiles it, for a host
 // to put ahead of its shader (oksl's Options.prelude), which defines
 // `uint curves_word(uint i)` over the buffer holding the words.
@@ -123,6 +127,9 @@ Scratch :: struct {
 	drawn:                          [dynamic]bool,
 	outline_starts:                 [dynamic]int,
 	outline_lists:                  [dynamic]u32,
+	// Each piece's word offset of its first entry (0 for none yet), for
+	// an outline's lists.
+	entries:                        [dynamic]u32,
 }
 
 @(private)
@@ -162,6 +169,7 @@ builder_destroy :: proc(b: ^Builder) {
 	delete(s.drawn)
 	delete(s.outline_starts)
 	delete(s.outline_lists)
+	delete(s.entries)
 	delete(s.junctions)
 	delete(s.steps)
 	delete(s.backdrop)
@@ -345,6 +353,49 @@ pieces_append :: proc(b: ^Builder, out: ^[dynamic]u32, frame: Maybe(Frame) = nil
 	return origin, extent, true
 }
 
+// Whether `words` are a shape a reader can be given: a grid (not a
+// `pieces_append` record) of 1 to MAX_CELLS columns and rows whose header,
+// cells, lists, steps and outline (offsets and entries) lie within them, so
+// that every read of them does. Their values aren't checked.
+valid :: proc "contextless" (words: []u32) -> bool {
+	n := u64(len(words))
+	if n < HEADER || !has_grid(words) {
+		return false
+	}
+	nx, ny, lists, outline := u64(words[0]), u64(words[1]), u64(words[6]), u64(words[4])
+	if nx > MAX_CELLS || ny == 0 || ny > MAX_CELLS || lists > n {
+		return false
+	}
+	cells := nx * ny
+	if HEADER + 4 * cells > lists {
+		return false
+	}
+	for k in 0 ..< cells {
+		at, count, steps := u64(words[HEADER + 4 * k]), u64(words[HEADER + 4 * k + 1]), u64(words[HEADER + 4 * k + 3])
+		if at < HEADER + 4 * cells || at + 6 * count + 2 * steps > lists {
+			return false
+		}
+	}
+	if outline == 0 {
+		return true
+	}
+	if outline < lists || outline + 2 * cells > n {
+		return false
+	}
+	for k in 0 ..< cells {
+		at, count := u64(words[outline + 2 * k]), u64(words[outline + 2 * k + 1])
+		if at < outline + 2 * cells || at + count > n {
+			return false
+		}
+		for e in words[at:][:count] {
+			if u64(e) < HEADER + 4 * cells || u64(e) + 6 > n {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Whether one shape's `words` hold a grid: false for `pieces_append`'s.
 has_grid :: #force_inline proc "contextless" (words: []u32) -> bool {
 	return words[0] != 0
@@ -384,6 +435,7 @@ scratch_init :: proc(b: ^Builder) {
 		s.counts.allocator, s.starts.allocator, s.fill.allocator, s.step_ats.allocator = alloc, alloc, alloc, alloc
 		s.lists.allocator, s.junctions.allocator, s.steps.allocator, s.backdrop.allocator = alloc, alloc, alloc, alloc
 		s.hidden.allocator, s.drawn.allocator, s.outline_starts.allocator, s.outline_lists.allocator = alloc, alloc, alloc, alloc
+		s.entries.allocator = alloc
 	}
 }
 
@@ -612,14 +664,22 @@ build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start
 		}
 	}
 
-	// The outline goes after the pieces.
+	// The outline goes after the cells' lists: its lists give the entries
+	// the cells' lists hold, and horizontal pieces, which no cell lists,
+	// their own entries after them.
 	drawn: []u32
+	horizontal := 0
 	if outline {
 		drawn = outline_lists(b, pieces, places, ch, nx, ny)
+		for at, k in places {
+			horizontal += 1 if s.drawn[k] && at.j0 > at.j1 else 0
+		}
+		resize(&s.entries, len(pieces))
+		slice.zero(s.entries[:])
 	}
-	n := HEADER + 4 * cells + len(lists) + 2 * kept + 6 * len(pieces)
+	n := HEADER + 4 * cells + 6 * len(lists) + 2 * kept
 	if outline {
-		n += 2 * cells + len(drawn)
+		n += 2 * cells + len(drawn) + 6 * horizontal
 	}
 	base := len(out)
 	grow(out, n)
@@ -635,24 +695,20 @@ build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start
 	for k in 0 ..< cells {
 		cell := d[HEADER + 4 * k:][:4]
 		list := lists[starts[k]:starts[k + 1]]
-		cell[0] = u32(at)
 		mine := steps[step_ats[k]:step_ats[k + 1]]
-		cell[1] = u32(len(list))
-		cell[2] = u32(backdrop[k])
-		cell[3] = u32(len(mine))
-		copy(d[at:], list)
-		at += len(list)
+		cell[0], cell[1], cell[2], cell[3] = u32(at), u32(len(list)), u32(backdrop[k]), u32(len(mine))
+		for p in list {
+			if outline && s.entries[p] == 0 {
+				s.entries[p] = u32(at)
+			}
+			at = entry(d, at, pieces[p])
+		}
 		for e in mine {
 			d[at], d[at + 1] = transmute(u32)e.y, u32(e.delta)
 			at += 2
 		}
 	}
 	d[6] = u32(at)
-	for c in pieces {
-		w := transmute([6]u32)[6]f32{c.p1.x, c.p1.y, c.p2.x, c.p2.y, c.p3.x, c.p3.y}
-		copy(d[at:][:6], w[:])
-		at += 6
-	}
 	if outline {
 		d[4] = u32(at)
 		spans := s.outline_starts[:]
@@ -660,9 +716,25 @@ build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start
 		for k in 0 ..< cells {
 			d[at + 2 * k], d[at + 2 * k + 1] = u32(list_at + spans[k]), u32(spans[k + 1] - spans[k])
 		}
-		copy(d[list_at:], drawn)
+		at = list_at + len(drawn)
+		for p, i in drawn {
+			if s.entries[p] == 0 {
+				s.entries[p] = u32(at)
+				at = entry(d, at, pieces[p])
+			}
+			d[list_at + i] = s.entries[p]
+		}
 	}
 	return true
+}
+
+// Writes the piece `c` as the entry at word `at` (p1, p3, p2: the ends
+// first, which a scan reads), and returns the word after it.
+@(private = "file")
+entry :: #force_inline proc "contextless" (d: []u32, at: int, c: Curve) -> int {
+	w := transmute([6]u32)[6]f32{c.p1.x, c.p1.y, c.p3.x, c.p3.y, c.p2.x, c.p2.y}
+	copy(d[at:][:6], w[:])
+	return at + 6
 }
 
 // Each cell's list of the pieces an outline draws (`s.outline_starts`
@@ -883,7 +955,7 @@ backdrop_integral :: #force_inline proc "contextless" (s: []u32, cell: u32, ry, 
 	}
 	v := i32(s[cell + 2])
 	n := s[cell + 3]
-	at := s[cell] + s[cell + 1]
+	at := s[cell] + 6 * s[cell + 1]
 	k: u32
 	for k < n && transmute(f32)s[at + 2 * k] - ry <= a {
 		v += i32(s[at + 2 * k + 1])
@@ -974,7 +1046,7 @@ coverage :: proc "contextless" (s: []u32, rc: Vec2, footprint: Vec2, rule: Fill_
 			cell := HEADER + 4 * u32(j * g.nx + i)
 			list := s[cell]
 			for k in 0 ..< s[cell + 1] {
-				area += box_curve(s, s[6] + 6 * s[list + k], rc, ylo, yhi, x0, x1)
+				area += box_curve(s, list + 6 * k, rc, ylo, yhi, x0, x1)
 			}
 		}
 		area += backdrop_integral(s, HEADER + 4 * u32(j * g.nx + g.i1), rc.y, max(ylo, rlo), min(yhi, rhi), nil, fx)
@@ -1020,7 +1092,7 @@ grid_rows :: #force_inline proc "contextless" (s: []u32, g: Grid_Span, j: i32, r
 @(private)
 box_curve :: proc "contextless" (s: []u32, c: u32, rc: Vec2, ylo, yhi, x0, x1: f32) -> f32 {
 	p1 := Vec2{transmute(f32)s[c], transmute(f32)s[c + 1]} - rc
-	p3 := Vec2{transmute(f32)s[c + 4], transmute(f32)s[c + 5]} - rc
+	p3 := Vec2{transmute(f32)s[c + 2], transmute(f32)s[c + 3]} - rc
 	ca, cb := max(ylo, min(p1.y, p3.y)), min(yhi, max(p1.y, p3.y))
 	if ca >= cb || max(p1.x, p3.x) <= x0 {
 		return 0
@@ -1029,7 +1101,7 @@ box_curve :: proc "contextless" (s: []u32, c: u32, rc: Vec2, ylo, yhi, x0, x1: f
 	if min(p1.x, p3.x) >= x1 {
 		return full
 	}
-	p2 := Vec2{transmute(f32)s[c + 2], transmute(f32)s[c + 3]} - rc
+	p2 := Vec2{transmute(f32)s[c + 4], transmute(f32)s[c + 5]} - rc
 	q := quadratic(p1, p2, p3)
 	ta := solve_monotone(q.D, q.E, q.F, ca)
 	tb := solve_monotone(q.D, q.E, q.F, cb)
@@ -1110,7 +1182,7 @@ coverage_affine :: proc "contextless" (s: []u32, rc: Vec2, u, v: Vec2, rule: Fil
 			cell := HEADER + 4 * u32(j * g.nx + i)
 			list := s[cell]
 			for k in 0 ..< s[cell + 1] {
-				area += affine_curve(s, s[6] + 6 * s[list + k], rc, &fp, ylo, yhi)
+				area += affine_curve(s, list + 6 * k, rc, &fp, ylo, yhi)
 			}
 		}
 		area += backdrop_integral(s, HEADER + 4 * u32(j * g.nx + g.i1), rc.y, max(ylo, rlo), min(yhi, rhi), &fp, 0)
@@ -1125,7 +1197,7 @@ coverage_affine :: proc "contextless" (s: []u32, rc: Vec2, u, v: Vec2, rule: Fil
 @(private)
 affine_curve :: proc "contextless" (s: []u32, c: u32, rc: Vec2, fp: ^Footprint, ylo, yhi: f32) -> f32 {
 	p1 := Vec2{transmute(f32)s[c], transmute(f32)s[c + 1]} - rc
-	p3 := Vec2{transmute(f32)s[c + 4], transmute(f32)s[c + 5]} - rc
+	p3 := Vec2{transmute(f32)s[c + 2], transmute(f32)s[c + 3]} - rc
 	ca, cb := max(ylo, min(p1.y, p3.y)), min(yhi, max(p1.y, p3.y))
 	if ca >= cb || max(p1.x, p3.x) <= fp.xmin {
 		return 0
@@ -1133,7 +1205,7 @@ affine_curve :: proc "contextless" (s: []u32, c: u32, rc: Vec2, fp: ^Footprint, 
 	if min(p1.x, p3.x) >= fp.xmax {
 		return (1 if p3.y > p1.y else -1) * (width_below(fp^, cb) - width_below(fp^, ca))
 	}
-	p2 := Vec2{transmute(f32)s[c + 2], transmute(f32)s[c + 3]} - rc
+	p2 := Vec2{transmute(f32)s[c + 4], transmute(f32)s[c + 5]} - rc
 	q := quadratic(p1, p2, p3)
 	ta := solve_monotone(q.D, q.E, q.F, ca)
 	tb := solve_monotone(q.D, q.E, q.F, cb)
@@ -1351,7 +1423,7 @@ winding :: proc "contextless" (s: []u32, p: Vec2) -> i32 {
 	cell := HEADER + 4 * u32(g.j0 * g.nx + g.i0)
 	// The backdrop at p.y, then the cell's pieces right of p.
 	w := i32(s[cell + 2])
-	at := s[cell] + s[cell + 1]
+	at := s[cell] + 6 * s[cell + 1]
 	for k in 0 ..< s[cell + 3] {
 		if transmute(f32)s[at + 2 * k] <= p.y {
 			w += i32(s[at + 2 * k + 1])
@@ -1359,10 +1431,10 @@ winding :: proc "contextless" (s: []u32, p: Vec2) -> i32 {
 	}
 	list := s[cell]
 	for k in 0 ..< s[cell + 1] {
-		c := s[6] + 6 * s[list + k]
+		c := list + 6 * k
 		p1 := Vec2{transmute(f32)s[c], transmute(f32)s[c + 1]} - p
-		p2 := Vec2{transmute(f32)s[c + 2], transmute(f32)s[c + 3]} - p
-		p3 := Vec2{transmute(f32)s[c + 4], transmute(f32)s[c + 5]} - p
+		p3 := Vec2{transmute(f32)s[c + 2], transmute(f32)s[c + 3]} - p
+		p2 := Vec2{transmute(f32)s[c + 4], transmute(f32)s[c + 5]} - p
 		lo, hi := min(p1.y, p3.y), max(p1.y, p3.y)
 		if 0 < lo || 0 >= hi || max(p1.x, p3.x) <= 0 {
 			continue
@@ -1403,14 +1475,14 @@ hairline :: proc "contextless" (s: []u32, rc: Vec2, u, v: Vec2, width: f32) -> f
 			cell := outline + 2 * u32(j * g.nx + i)
 			list := s[cell]
 			for k in 0 ..< s[cell + 1] {
-				c := s[6] + 6 * s[list + k]
+				c := s[list + k]
 				p1 := Vec2{transmute(f32)s[c], transmute(f32)s[c + 1]} - rc
-				p3 := Vec2{transmute(f32)s[c + 4], transmute(f32)s[c + 5]} - rc
+				p3 := Vec2{transmute(f32)s[c + 2], transmute(f32)s[c + 3]} - rc
 				// The piece is in its ends' box.
 				if min(p1.x, p3.x) > ex || max(p1.x, p3.x) < -ex || min(p1.y, p3.y) > ey || max(p1.y, p3.y) < -ey {
 					continue
 				}
-				p2 := Vec2{transmute(f32)s[c + 2], transmute(f32)s[c + 3]} - rc
+				p2 := Vec2{transmute(f32)s[c + 4], transmute(f32)s[c + 5]} - rc
 				cov = max(cov, band_coverage(px(m, p1), px(m, p2), px(m, p3), width))
 			}
 		}

@@ -16,7 +16,7 @@
 //
 // Everything is highp (32-bit).
 
-#define CURVES_FORMAT 1
+#define CURVES_FORMAT 2
 
 uint curves_word(uint i);
 
@@ -66,7 +66,7 @@ float curves_backdrop_box(uint s, uint cell, float ry, float a, float b) {
     if (a >= b) return 0.0;
     int v = int(curves_word(cell + 2u));
     uint n = curves_word(cell + 3u);
-    uint at = s + curves_word(cell) + curves_word(cell + 1u);
+    uint at = s + curves_word(cell) + 6u * curves_word(cell + 1u);
     float area = 0.0;
     float pos = a;
     for (uint k = 0u; k < n; k++) {
@@ -168,8 +168,8 @@ float curves_box_piece(Curves_Quadratic q, float x0, float x1, float t0, float t
 // The area a curve crossing the box adds over its rows [ca, cb].
 float curves_box_curve(uint c, vec2 rc, float ca, float cb, float x0, float x1) {
     vec2 p1 = curves_point(c, rc);
-    vec2 p2 = curves_point(c + 2u, rc);
-    vec2 p3 = curves_point(c + 4u, rc);
+    vec2 p3 = curves_point(c + 2u, rc);
+    vec2 p2 = curves_point(c + 4u, rc);
     Curves_Quadratic q = curves_quadratic(p1, p2, p3);
     float ta = curves_solve_monotone(q.D, q.E, q.F, ca);
     float tb = curves_solve_monotone(q.D, q.E, q.F, cb);
@@ -202,7 +202,6 @@ float curves_coverage(uint s, vec2 rc, vec2 footprint, int rule) {
     float x0 = -0.5 * fx;
     float x1 = 0.5 * fx;
     Curves_Span g = curves_span(s, rc, x0, x1, -0.5 * fy, 0.5 * fy);
-    uint curves = s + curves_word(s + 6u);
     float area = 0.0;
     // Up to two crossing pieces: word offsets and rows.
     uint kept[2];
@@ -217,11 +216,11 @@ float curves_coverage(uint s, vec2 rc, vec2 footprint, int rule) {
             uint list = s + curves_word(cell);
             uint count = curves_word(cell + 1u);
             for (uint k = 0u; k < count; k++) {
-                uint c = curves + 6u * curves_word(list + k);
+                uint c = list + 6u * k;
                 float x1c = curves_f(c) - rc.x;
                 float y1c = curves_f(c + 1u) - rc.y;
-                float x3c = curves_f(c + 4u) - rc.x;
-                float y3c = curves_f(c + 5u) - rc.y;
+                float x3c = curves_f(c + 2u) - rc.x;
+                float y3c = curves_f(c + 3u) - rc.y;
                 float ca = max(rows.x, min(y1c, y3c));
                 float cb = min(rows.y, max(y1c, y3c));
                 if (ca >= cb || max(x1c, x3c) <= x0) continue;
@@ -399,7 +398,7 @@ float curves_backdrop_fp(uint s, uint cell, float ry, float a, float b, Curves_F
     if (a >= b) return 0.0;
     int v = int(curves_word(cell + 2u));
     uint n = curves_word(cell + 3u);
-    uint at = s + curves_word(cell) + curves_word(cell + 1u);
+    uint at = s + curves_word(cell) + 6u * curves_word(cell + 1u);
     float area = 0.0;
     float pos = a;
     for (uint k = 0u; k < n; k++) {
@@ -418,7 +417,7 @@ float curves_backdrop_fp(uint s, uint cell, float ry, float a, float b, Curves_F
 // parameters at the rows' ends and where they cross the pieces'
 // boundaries (no solve where those coincide), then each piece.
 float curves_affine_curve(uint c, vec2 rc, Curves_Footprint fp, float ca, float cb) {
-    Curves_Quadratic q = curves_quadratic(curves_point(c, rc), curves_point(c + 2u, rc), curves_point(c + 4u, rc));
+    Curves_Quadratic q = curves_quadratic(curves_point(c, rc), curves_point(c + 4u, rc), curves_point(c + 2u, rc));
     float ta = curves_solve_monotone(q.D, q.E, q.F, ca);
     float tb = curves_solve_monotone(q.D, q.E, q.F, cb);
     float y1 = clamp(-fp.h1, ca, cb);
@@ -438,7 +437,6 @@ float curves_coverage_affine(uint s, vec2 rc, vec2 u, vec2 v, int rule) {
     Curves_Footprint fp;
     if (!curves_footprint_parallelogram(u, v, fp)) return 0.0;
     Curves_Span g = curves_span(s, rc, fp.xmin, fp.xmax, -fp.h0, fp.h0);
-    uint curves = s + curves_word(s + 6u);
     float area = 0.0;
     // Up to two crossing pieces, integrated after the scan (as curves_coverage).
     uint kept[2];
@@ -453,11 +451,11 @@ float curves_coverage_affine(uint s, vec2 rc, vec2 u, vec2 v, int rule) {
             uint list = s + curves_word(cell);
             uint count = curves_word(cell + 1u);
             for (uint k = 0u; k < count; k++) {
-                uint c = curves + 6u * curves_word(list + k);
+                uint c = list + 6u * k;
                 float x1c = curves_f(c) - rc.x;
                 float y1c = curves_f(c + 1u) - rc.y;
-                float x3c = curves_f(c + 4u) - rc.x;
-                float y3c = curves_f(c + 5u) - rc.y;
+                float x3c = curves_f(c + 2u) - rc.x;
+                float y3c = curves_f(c + 3u) - rc.y;
                 float ca = max(rows.x, min(y1c, y3c));
                 float cb = min(rows.y, max(y1c, y3c));
                 if (ca >= cb || max(x1c, x3c) <= fp.xmin) continue;
@@ -495,19 +493,18 @@ int curves_winding(uint s, vec2 p) {
     uint cell = curves_cell(s, g, g.i0, g.j0);
     // The backdrop at p.y, then the cell's pieces right of p.
     int w = int(curves_word(cell + 2u));
-    uint at = s + curves_word(cell) + curves_word(cell + 1u);
+    uint at = s + curves_word(cell) + 6u * curves_word(cell + 1u);
     uint steps = curves_word(cell + 3u);
     for (uint k = 0u; k < steps; k++) {
         if (curves_f(at + 2u * k) <= p.y) w += int(curves_word(at + 2u * k + 1u));
     }
-    uint curves = s + curves_word(s + 6u);
     uint list = s + curves_word(cell);
     uint count = curves_word(cell + 1u);
     for (uint k = 0u; k < count; k++) {
-        uint c = curves + 6u * curves_word(list + k);
+        uint c = list + 6u * k;
         vec2 p1 = curves_point(c, p);
-        vec2 p2 = curves_point(c + 2u, p);
-        vec2 p3 = curves_point(c + 4u, p);
+        vec2 p3 = curves_point(c + 2u, p);
+        vec2 p2 = curves_point(c + 4u, p);
         float lo = min(p1.y, p3.y);
         float hi = max(p1.y, p3.y);
         if (0.0 < lo || 0.0 >= hi || max(p1.x, p3.x) <= 0.0) continue;
@@ -582,7 +579,6 @@ float curves_hairline(uint s, vec2 rc, vec2 u, vec2 v, float width) {
     float ex = reach * (abs(u.x) + abs(v.x));
     float ey = reach * (abs(u.y) + abs(v.y));
     Curves_Span g = curves_span(s, rc, -ex, ex, -ey, ey);
-    uint curves = s + curves_word(s + 6u);
     float cov = 0.0;
     for (int j = g.j0; j <= g.j1; j++) {
         for (int i = g.i0; i <= g.i1; i++) {
@@ -590,11 +586,11 @@ float curves_hairline(uint s, vec2 rc, vec2 u, vec2 v, float width) {
             uint list = s + curves_word(cell);
             uint count = curves_word(cell + 1u);
             for (uint k = 0u; k < count; k++) {
-                uint c = curves + 6u * curves_word(list + k);
+                uint c = s + curves_word(list + k);
                 vec2 p1 = curves_point(c, rc);
-                vec2 p3 = curves_point(c + 4u, rc);
+                vec2 p3 = curves_point(c + 2u, rc);
                 if (min(p1.x, p3.x) > ex || max(p1.x, p3.x) < -ex || min(p1.y, p3.y) > ey || max(p1.y, p3.y) < -ey) continue;
-                vec2 p2 = curves_point(c + 2u, rc);
+                vec2 p2 = curves_point(c + 4u, rc);
                 vec2 a1 = vec2(m.x * p1.x + m.z * p1.y, m.y * p1.x + m.w * p1.y);
                 vec2 a2 = vec2(m.x * p2.x + m.z * p2.y, m.y * p2.x + m.w * p2.y);
                 vec2 a3 = vec2(m.x * p3.x + m.z * p3.y, m.y * p3.x + m.w * p3.y);
