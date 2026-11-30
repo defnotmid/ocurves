@@ -3,13 +3,14 @@
 //
 //     odin run demo/bake -collection:deps=.. -o:speed -- demo/media/bake.json
 //
-// from ocurves' root (deps: ocurves, ovg, oglyph, odecs side by side). It
-// prints the facts (demo/facts.lua quotes them) and writes the scenes' data:
+// from ocurves' root (deps: ocurves, ovg and ovg's oglyph, oicut, oksl and
+// oplat side by side). It prints the facts (demo/facts.lua quotes them)
+// and writes the scenes' data:
 // a glyph's pieces and cells, a small glyph's pixels three ways (exact,
 // 4x MSAA, a 128 x 128-sample reference), the booleans' segments with their
 // sources, the divide's faces, and the same glyph drawn by ovg's software
-// rasterizer (ocurves' coverage) and its SDL_GPU backend (curves.slang).
-// The GPU half needs a GPU (SDL_GPU, headless).
+// rasterizer (ocurves' coverage) and its GPU backend on oplat (curves.glsl).
+// The GPU half needs a GPU (Vulkan 1.3, or Metal 3 on macOS; headless).
 package bake
 
 import "core:encoding/json"
@@ -21,8 +22,8 @@ import "core:strings"
 import "core:time"
 import cv "deps:ocurves"
 import vg "deps:ovg"
-import vgsdl "deps:ovg/sdlgpu"
-import sdl "vendor:sdl3"
+import vgg "deps:ovg/gpu"
+import gpu "deps:oplat/gpu"
 
 SERIF :: #load("../media/InstrumentSerif-Italic.ttf")
 
@@ -345,7 +346,7 @@ bake_bools :: proc(font: ^vg.Font) -> (bools: []Bool_Bake, faces: []Face_Bake, o
 }
 
 // The coverage scene's glyph drawn by ovg on its software rasterizer (the
-// CPU reads) and on SDL_GPU (curves.slang), black on white.
+// CPU reads) and on its GPU backend (curves.glsl), black on white.
 bake_gpu :: proc(font: ^vg.Font) -> (g: Gpu_Bake) {
 	g.w, g.h = 22, 22
 	draw :: proc(c: ^vg.Canvas, font: ^vg.Font, w, h: int) -> []u8 {
@@ -370,15 +371,26 @@ bake_gpu :: proc(font: ^vg.Font) -> (g: Gpu_Bake) {
 	vg.canvas_init(&sc, vg.software_backend(&sw))
 	defer vg.canvas_destroy(&sc)
 	g.cpu = draw(&sc, font, g.w, g.h)
-	gpu: vgsdl.SDL_Backend
-	if err := vgsdl.init(&gpu); err != nil {
-		fmt.eprintln("bake: no GPU:", err)
+	device: gpu.Device
+	if err := gpu.device_init(&device, {}); err != .None {
+		fmt.eprintln("bake: no GPU:", err, device.missing)
 		os.exit(1)
 	}
-	defer vgsdl.destroy(&gpu)
-	g.driver = gpu_driver(&gpu)
+	defer gpu.device_destroy(&device)
+	if device.software {
+		fmt.eprintln("bake: the GPU is a CPU implementation:", device.name)
+		os.exit(1)
+	}
+	b: vgg.Gpu_Backend
+	if err := vgg.init(&b, &device); err != nil {
+		fmt.eprintln("bake: no GPU backend:", err)
+		os.exit(1)
+	}
+	defer vgg.destroy(&b)
+	g.driver = GPU_API
+	fmt.eprintln("bake: GPU", device.name)
 	gc: vg.Canvas
-	vg.canvas_init(&gc, vgsdl.backend(&gpu))
+	vg.canvas_init(&gc, vgg.backend(&b))
 	defer vg.canvas_destroy(&gc)
 	g.gpu = draw(&gc, font, g.w, g.h)
 	for v, i in g.cpu {
@@ -431,9 +443,8 @@ bake_budgets :: proc() -> []Budget_Bake {
 	return fonts[:]
 }
 
-gpu_driver :: proc(gpu: ^vgsdl.SDL_Backend) -> string {
-	return string(sdl.GetGPUDeviceDriver(gpu.device))
-}
+// The API oplat's gpu/ draws with, fixed by the platform.
+GPU_API :: "metal" when ODIN_OS == .Darwin else "vulkan"
 
 cpu_model :: proc() -> string {
 	data, err := os.read_entire_file_from_path("/proc/cpuinfo", context.allocator)

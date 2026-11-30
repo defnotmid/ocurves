@@ -25,7 +25,9 @@ sh demo/fetch.sh                                                   # once: Adwai
 odin run demo/bake -collection:deps=.. -o:speed -- demo/media/bake.json
 ```
 
-The bake draws on a GPU (SDL_GPU, headless) for the GPU twin scene.
+The bake draws on a GPU for the GPU twin scene, through ovg's GPU backend
+on [oplat](https://github.com/defnotmid/oplat) (Vulkan 1.3, or Metal 3 on
+macOS; headless). It refuses a CPU implementation of the API.
 
 `thumb.lua` is ocurves' 480 x 480 thumbnail for the site's project list
 (Bez over a cubic with its handles, on the list's slate):
