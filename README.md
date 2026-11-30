@@ -42,7 +42,7 @@ shapes and text in 3D.
   compiles it, for a host to put ahead of its shader (oksl's
   `Options.prelude`). It binds nothing, and reads any number of shapes
   from one buffer: the shader defines `uint curves_word(uint i)` over the
-  buffer holding the words (a read-only storage buffer, oksl v0.0.8 on).
+  buffer holding the words (a read-only storage buffer).
   Fill rules are the ints `CURVES_NON_ZERO` and `CURVES_EVEN_ODD` (0 and
   1, `Fill_Rule`'s order).
 - **Contours** (`contours.odin`): lines and cubics in one flat table (every
@@ -139,7 +139,7 @@ odin test glsl_test -collection:deps=.. -vet -strict-style   # with oksl cloned 
 ```
 
 `glsl_test` checks `curves.glsl` against `curves.odin`. It compiles the
-GLSL with [oksl](https://github.com/defnotmid/oksl) (v0.1.0 in CI) and runs
+GLSL with [oksl](https://github.com/defnotmid/oksl) (v0.1.20 in CI) and runs
 it on oksl's CPU runner, with the words in a read-only storage buffer. The
 inputs are 96 random outlined shapes (open and closed contours, both fill
 rules) under six pixel maps (axis-aligned, flipped, rotated, skewed, zoomed

@@ -190,8 +190,8 @@ bake_shape :: proc(font: ^vg.Font) -> (s: Shape_Bake) {
 	}
 	slice.sort(times[:])
 	s.build_us = times[100]
-	// The words (curves.odin's layout): the grid, each cell's list and
-	// backdrop, then the pieces, in shape units.
+	// The grid and each cell's piece count and backdrop, from the words'
+	// header and cells (curves.odin's layout), in shape units.
 	f :: proc(w: u32) -> f32 {return transmute(f32)w}
 	s.nx, s.ny = int(words[0]), int(words[1])
 	s.cell = {f(words[2]) * extent, f(words[3]) * extent}
@@ -203,16 +203,20 @@ bake_shape :: proc(font: ^vg.Font) -> (s: Shape_Bake) {
 		s.counts[k] = int(words[cv.HEADER + 4 * k + 1])
 		s.backdrops[k] = int(cast(i32)words[cv.HEADER + 4 * k + 2])
 	}
-	at := int(words[6])
-	n := (len(words) - at) / 6
-	if words[4] != 0 {
-		n = (int(words[4]) - at) / 6
-	}
-	s.pieces = make([]Piece, n)
-	for &q, k in s.pieces {
-		for i in 0 ..< 3 {
-			q[2 * i] = f(words[at + 6 * k + 2 * i]) * extent + origin.x
-			q[2 * i + 1] = f(words[at + 6 * k + 2 * i + 1]) * extent + origin.y
+	// The monotone pieces in the contours' order, uncut by the grid: the
+	// same curves' pieces_append record.
+	cv.builder_reset(&b)
+	cv.builder_add_contours(&b, &p, 0, len(p.contours))
+	record: [dynamic]u32
+	defer delete(record)
+	r_origin, r_extent, r_ok := cv.pieces_append(&b, &record)
+	assert(r_ok)
+	s.pieces = make([]Piece, cv.piece_count(record[:]))
+	it := cv.pieces_of(record[:])
+	for k := 0; ; k += 1 {
+		c, _ := cv.pieces_next(&it) or_break
+		for v, i in ([3][2]f32{c.p1, c.p2, c.p3}) {
+			s.pieces[k][2 * i], s.pieces[k][2 * i + 1] = v.x * r_extent + r_origin.x, v.y * r_extent + r_origin.y
 		}
 	}
 	return
