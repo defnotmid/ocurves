@@ -43,7 +43,7 @@ local function render(f, lb)
         font = ui.SANS, size = 42, fill = ui.TEXT }
     end)
     if lb >= slam + 2 then
-      local label = "Odin · core only · CPU + GPU (curves.slang)"
+      local label = "Odin · core only · CPU + GPU (curves.glsl)"
       local w = text_width { label, font = ui.MONO, size = 22 } + 31
       ui.chip(1060 - w / 2, 730, label, ui.LINE, ui.A, 22, snap(lb - slam - 2))
     end
