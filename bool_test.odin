@@ -525,10 +525,10 @@ test_bool_scratch_init :: proc(t: ^testing.T) {
 	// Every dynamic array in the scratch, by its type's fields.
 	bound :: proc(t: ^testing.T, p: rawptr, ti: ^runtime.Type_Info, a: runtime.Allocator, name: string) {
 		#partial switch v in runtime.type_info_base(ti).variant {
-		case runtime.Type_Info_Dynamic_Array:
+		case ^runtime.Type_Info_Dynamic_Array:
 			got := (^runtime.Raw_Dynamic_Array)(p).allocator
 			testing.expectf(t, got.procedure == a.procedure && got.data == a.data, "%s", name)
-		case runtime.Type_Info_Struct:
+		case ^runtime.Type_Info_Struct:
 			for i in 0 ..< int(v.field_count) {
 				bound(t, rawptr(uintptr(p) + v.offsets[i]), v.types[i], a, v.names[i])
 			}
