@@ -1,6 +1,6 @@
 -- ocurves in 40 seconds: the launch video for ocurves' page, an onimite
 -- script (https://github.com/defnotmid/onimite). What it shows is baked
--- by bake/main.odin against ocurves v0.1.3 (media/bake.json; every number
+-- by bake/main.odin against ocurves v0.1.4 (media/bake.json; every number
 -- is in facts.lua with its command), drawn by onimite (through ovg, which
 -- fills with ocurves). The soundtrack is an odawg song (track.lua:
 -- downtempo, a harp's arches over a jazz kit) whose pops the picture
