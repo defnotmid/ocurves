@@ -705,17 +705,7 @@ build_grid :: proc(b: ^Builder, out: ^[dynamic]u32, search, outline: bool, start
 	kept := 0
 	for k in 0 ..< cells {
 		mine := steps[step_ats[k]:step_ats[k + 1]]
-		// A few sort fastest in place; a crowded cell (a huge path's) in
-		// n log n.
-		if len(mine) > 32 {
-			slice.sort_by(mine, proc(a, b: Step) -> bool {return a.y < b.y})
-		} else {
-			for m in 1 ..< len(mine) {
-				for n := m; n > 0 && mine[n].y < mine[n - 1].y; n -= 1 {
-					mine[n], mine[n - 1] = mine[n - 1], mine[n]
-				}
-			}
-		}
+		slice.sort_by(mine, proc(a, b: Step) -> bool {return a.y < b.y})
 		step_ats[k] = kept
 		for e in mine {
 			if kept > step_ats[k] && steps[kept - 1].y == e.y {
