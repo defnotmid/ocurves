@@ -15,8 +15,7 @@ onimite preview demo/video.lua                           # play, hot reload on s
 
 Everything it shows is data baked by `bake/main.odin` into
 `media/bake.json`, against the ocurves and ovg checkouts beside this one
-(ocurves v0.1.3; ovg 081bbcb, its move to ocurves v0.1.3 after its
-v0.1.21), which prints every number the video shows:
+(ocurves v0.1.3, ovg v0.1.26), which prints every number the video shows:
 
 ```sh
 sh demo/fetch.sh                                                   # once: Adwaita Sans, SHA-256 checked
@@ -40,7 +39,7 @@ onimite frame demo/thumb.lua 0s -o thumb.png
 | 3-5 | Shapes | an '&' (Instrument Serif Italic, 620 px) drawn on, its monotone quadratic pieces arriving in order, the grid of cells with their backdrops and piece counts |
 | 6-8 | Coverage | the '&' at 22 px, zoomed: 4x MSAA, ocurves' exact coverage and a 128 x 128-sample reference, then each one's error against the reference |
 | 9-11 | Booleans | a circle and an S: union, difference, intersection, xor, each segment coloured by the operand it is a range of, its cubic's handles shown; then bool_divide's faces |
-| 12-13 | GPU twin | the 22 px '&' drawn by ovg's software rasterizer (ocurves' coverage) and its GPU backend on oplat (curves.glsl), and their difference |
+| 12-13 | GPU twin | the 22 px '&' drawn by ovg's software backend (curves.glsl on oksl's CPU runner) and its GPU backend on oplat (the same shader), and their difference |
 | 14-16 | Outro | Bez, the wordmark, the facts |
 
 ## Facts on screen

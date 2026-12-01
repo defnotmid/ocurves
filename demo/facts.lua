@@ -1,6 +1,6 @@
 -- Every number on screen, with where it comes from. Most are measured by
--- the bake (media/bake.json), against ocurves v0.1.3 and ovg 081bbcb (its
--- move to ocurves v0.1.3, after its v0.1.21), drawing on oplat's GPU:
+-- the bake (media/bake.json), against ocurves v0.1.3 and ovg v0.1.26,
+-- drawing on oplat's GPU:
 --
 --     sh demo/fetch.sh                                   # Adwaita Sans, once
 --     odin run demo/bake -collection:deps=.. -o:speed -- demo/media/bake.json
@@ -30,14 +30,14 @@ M.MSAA_MAX, M.MSAA_MEAN = n255(c.msaa_max), n255(c.msaa_mean)
 M.BOOLS = D.bools
 M.FACES = #D.faces
 
--- The GPU twin: the same '&' drawn by ovg's software rasterizer (ocurves'
--- coverage on the CPU) and its GPU backend on oplat (curves.glsl), both at
--- ocurves v0.1.3, compared pixel for pixel.
+-- The GPU twin: the same '&' drawn by ovg's software backend (curves.glsl
+-- on oksl's CPU runner) and its GPU backend on oplat (curves.glsl on the
+-- GPU), both at ocurves v0.1.3, compared pixel for pixel.
 M.GPU_MAX = string.format("%d / 255", D.gpu.max_diff)
 M.GPU_DIFFER = string.format("%d of %d", D.gpu.differing, D.gpu.w * D.gpu.h)
 M.GPU_DRIVER = D.gpu.driver
 
--- ovg's tools/bool_suite at ovg 081bbcb / ocurves v0.1.3 (ocurves README):
+-- ovg's tools/bool_suite at ovg v0.1.26 / ocurves v0.1.3 (ocurves README):
 --     odin build tools/bool_suite -collection:deps=.. -o:speed -out:bool_suite
 --     ./bool_suite -seed:1 -cases:2000 && ./bool_suite -seed:7 -cases:2000
 -- 2,000 cases, 16,000 results and 2,000 divides each: 0 errors, 0 wrong,

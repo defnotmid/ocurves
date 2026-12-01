@@ -9,7 +9,7 @@
 // a glyph's pieces and cells, a small glyph's pixels three ways (exact,
 // 4x MSAA, a 128 x 128-sample reference), the booleans' segments with their
 // sources, the divide's faces, and the same glyph drawn by ovg's software
-// rasterizer (ocurves' coverage) and its GPU backend on oplat (curves.glsl).
+// backend (curves.glsl on oksl's CPU runner) and its GPU backend on oplat.
 // The GPU half needs a GPU (Vulkan 1.3, or Metal 3 on macOS; headless).
 package bake
 
@@ -349,18 +349,24 @@ bake_bools :: proc(font: ^vg.Font) -> (bools: []Bool_Bake, faces: []Face_Bake, o
 	return
 }
 
-// The coverage scene's glyph drawn by ovg on its software rasterizer (the
-// CPU reads) and on its GPU backend (curves.glsl), black on white.
+// The coverage scene's glyph drawn by ovg's software backend (curves.glsl
+// on oksl's CPU runner) and its GPU backend (curves.glsl), black on white.
 bake_gpu :: proc(font: ^vg.Font) -> (g: Gpu_Bake) {
 	g.w, g.h = 22, 22
-	draw :: proc(c: ^vg.Canvas, font: ^vg.Font, w, h: int) -> []u8 {
-		vg.set_size(c, u32(w), u32(h))
-		vg.clear_rect(c, 0, 0, u32(w), u32(h), vg.WHITE)
+	draw :: proc(backend: vg.Backend, font: ^vg.Font, w, h: int) -> []u8 {
+		r: vg.Renderer
+		vg.renderer_init(&r, backend)
+		defer vg.renderer_destroy(&r)
+		c: vg.Canvas
+		vg.canvas_init(&c, vg.renderer_target(&r))
+		defer vg.canvas_destroy(&c)
+		vg.set_size(&c, u32(w), u32(h))
+		vg.clear_rect(&c, 0, 0, u32(w), u32(h), vg.WHITE)
 		p := glyph_contours(font, '&', 22, 2.3, 18.6)
 		defer vg.path_destroy(&p)
-		vg.fill_path(c, &p, vg.paint_color(vg.BLACK))
-		vg.flush(c)
-		shot, err := vg.screenshot(c)
+		vg.fill_path(&c, &p, vg.paint_color(vg.BLACK))
+		assert(vg.renderer_flush(&r, &c) == nil)
+		shot, err := vg.renderer_screenshot(&r)
 		assert(err == nil)
 		gray := make([]u8, w * h)
 		for &v, i in gray {
@@ -371,10 +377,7 @@ bake_gpu :: proc(font: ^vg.Font) -> (g: Gpu_Bake) {
 	sw: vg.Software_Backend
 	vg.software_backend_init(&sw)
 	defer vg.software_backend_destroy(&sw)
-	sc: vg.Canvas
-	vg.canvas_init(&sc, vg.software_backend(&sw))
-	defer vg.canvas_destroy(&sc)
-	g.cpu = draw(&sc, font, g.w, g.h)
+	g.cpu = draw(vg.software_backend(&sw), font, g.w, g.h)
 	device: gpu.Device
 	if err := gpu.device_init(&device, {}); err != .None {
 		fmt.eprintln("bake: no GPU:", err, device.missing)
@@ -393,10 +396,7 @@ bake_gpu :: proc(font: ^vg.Font) -> (g: Gpu_Bake) {
 	defer vgg.destroy(&b)
 	g.driver = GPU_API
 	fmt.eprintln("bake: GPU", device.name)
-	gc: vg.Canvas
-	vg.canvas_init(&gc, vgg.backend(&b))
-	defer vg.canvas_destroy(&gc)
-	g.gpu = draw(&gc, font, g.w, g.h)
+	g.gpu = draw(vgg.backend(&b), font, g.w, g.h)
 	for v, i in g.cpu {
 		d := abs(int(v) - int(g.gpu[i]))
 		g.max_diff = max(g.max_diff, d)

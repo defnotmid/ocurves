@@ -1,6 +1,6 @@
--- The GPU twin: the coverage scene's '&' drawn by ovg's software
--- rasterizer (ocurves' coverage on the CPU) and by its GPU backend on
--- oplat (curves.glsl), pixel for pixel, and how far apart they are.
+-- The GPU twin: the coverage scene's '&' drawn by ovg's software backend
+-- (curves.glsl on oksl's CPU runner) and by its GPU backend on oplat (the
+-- same curves.glsl on the GPU), pixel for pixel, and how far apart they are.
 
 local beat = require("beat")
 local ui = require("ui")
@@ -30,8 +30,8 @@ end
 
 local function render(f, lb)
   ui.label(lb, 5, "GPU twin")
-  text { "CPU · ocurves' coverage", x = X0, y = Y0 - 50, font = ui.MONO, size = 22, fill = ui.TEXT }
-  text { "ovg's software rasterizer", x = X0, y = Y0 - 22, font = ui.MONO, size = 18, fill = ui.DIM }
+  text { "CPU · curves.glsl", x = X0, y = Y0 - 50, font = ui.MONO, size = 22, fill = ui.TEXT }
+  text { "ovg's software backend on oksl (cpu)", x = X0, y = Y0 - 22, font = ui.MONO, size = 18, fill = ui.DIM }
   text { "GPU · curves.glsl", x = X0 + SIZE + GAP, y = Y0 - 50, font = ui.MONO, size = 22, fill = ui.TEXT }
   text { string.format("ovg's GPU backend on oplat (%s)", F.GPU_DRIVER), x = X0 + SIZE + GAP, y = Y0 - 22, font = ui.MONO, size = 18, fill = ui.DIM }
   grid(X0, G.cpu, lb, 0)
@@ -44,7 +44,7 @@ local function render(f, lb)
       size = 40, fill = ui.TEXT, opacity = prog(lb, pops[1], pops[1] + 0.2) }
   end
   if lb >= pops[2] then
-    text { string.format("%s pixels differ, by one 8-bit step at most", F.GPU_DIFFER), x = 960, y = Y0 + SIZE + 130,
+    text { string.format("%s pixels %s, by one 8-bit step at most", F.GPU_DIFFER, G.differing == 1 and "differs" or "differ"), x = 960, y = Y0 + SIZE + 130,
       align = "center", font = ui.MONO, size = 22, fill = ui.DIM, opacity = prog(lb, pops[2], pops[2] + 0.2) }
   end
   ui.caption(lb, 5, "One coverage function, twice: a shader includes curves.glsl and reads the same words.",
