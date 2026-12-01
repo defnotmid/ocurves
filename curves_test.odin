@@ -1171,3 +1171,25 @@ test_pieces_once :: proc(t: ^testing.T) {
 		testing.expectf(t, abs(grid_turned - record_turned) <= 1e-5 * max(abs(record_turned), 1e-3), "shape %v turned: area %v from the grid, %v from the record", k, grid_turned, record_turned)
 	}
 }
+
+@(test)
+test_hairline_centre :: proc(t: ^testing.T) {
+	// A line just off the pixel centre: the band across it covers all of the
+	// pixel but that distance, wherever its ends are. The nearest point's
+	// offset q is then mostly rounding (p1 + chord t), which once tilted the
+	// normal and left the pixel up to 22 levels short.
+	worst: f32
+	for e in ([4]f32{2e-6, 1e-5, 3e-5, 1e-3}) {
+		for k in 1 ..< 3940 {
+			x := f32(k) * 0.2537
+			for vertical in ([2]bool{false, true}) {
+				p1, p2, p3 := Vec2{-x, e}, Vec2{(1000 - 2 * x) / 2, e}, Vec2{1000 - x, e}
+				if vertical {
+					p1, p2, p3 = p1.yx, p2.yx, p3.yx
+				}
+				worst = max(worst, 1 - e - band_coverage(p1, p2, p3, 1))
+			}
+		}
+	}
+	testing.expectf(t, worst < 1.0 / 255, "worst %v short", worst)
+}

@@ -1613,14 +1613,20 @@ band_coverage :: #force_inline proc "contextless" (p1, p2, p3: Vec2, w: f32) -> 
 		return 0
 	}
 	d := math.sqrt(d2)
-	n := q / d
-	if !(d > 1e-6) {
-		dq := 2 * a * t + b
-		// Where the curve stops it runs along `a`: B(t) = B(t*) + a (t - t*)^2.
-		if dq.x * dq.x + dq.y * dq.y == 0 {
-			dq = a
-		}
-		n = Vec2{-dq.y, dq.x} / math.sqrt(dq.x * dq.x + dq.y * dq.y)
+	// The normal: at a nearest point inside the piece, the curve's own,
+	// which q is perpendicular to there, so it is exact where q / d is only
+	// as good as q's rounding (a pixel centre on the curve leaves q float
+	// noise pointing anywhere, and a tilted normal widens the pixel's
+	// profile: a 1-pixel band then covers 91% of it); at an end, the
+	// direction to it.
+	dq := 2 * a * t + b if a.x * a.x + a.y * a.y > 1e-4 else chord
+	// Where the curve stops it runs along `a`: B(t) = B(t*) + a (t - t*)^2.
+	if dq.x * dq.x + dq.y * dq.y == 0 {
+		dq = a
+	}
+	n := Vec2{-dq.y, dq.x} / math.sqrt(dq.x * dq.x + dq.y * dq.y)
+	if (t == 0 || t == 1) && d > 1e-6 {
+		n = q / d
 	}
 	// The pixel's projection on the normal: two uniforms' sum, of widths
 	// |n.x| and |n.y|, whose distribution is in closed form.

@@ -555,13 +555,17 @@ float curves_band_coverage(vec2 p1, vec2 p2, vec2 p3, float w) {
     float reach = 0.5 * w + 0.7072;
     if (d2 >= reach * reach) return 0.0;
     float d = sqrt(d2);
-    vec2 n = q / d;
-    if (!(d > 1e-6)) {
-        vec2 dq = 2.0 * a * t + b;
-        // Where the curve stops it runs along `a`: B(t) = B(t*) + a (t - t*)^2.
-        if (dot(dq, dq) == 0.0) dq = a;
-        n = vec2(-dq.y, dq.x) / sqrt(dot(dq, dq));
-    }
+    // The normal: at a nearest point inside the piece, the curve's own,
+    // which q is perpendicular to there, so it is exact where q / d is only
+    // as good as q's rounding (a pixel centre on the curve leaves q float
+    // noise pointing anywhere, and a tilted normal widens the pixel's
+    // profile: a 1-pixel band then covers 91% of it); at an end, the
+    // direction to it.
+    vec2 dq = dot(a, a) > 1e-4 ? 2.0 * a * t + b : chord;
+    // Where the curve stops it runs along `a`: B(t) = B(t*) + a (t - t*)^2.
+    if (dot(dq, dq) == 0.0) dq = a;
+    vec2 n = vec2(-dq.y, dq.x) / sqrt(dot(dq, dq));
+    if ((t == 0.0 || t == 1.0) && d > 1e-6) n = q / d;
     float wa = max(abs(n.x), abs(n.y));
     float wb = max(min(abs(n.x), abs(n.y)), 1e-3);
     return clamp(curves_projected_box(d + 0.5 * w, wa, wb) - curves_projected_box(d - 0.5 * w, wa, wb), 0.0, 1.0);
