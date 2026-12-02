@@ -15,7 +15,7 @@ onimite preview demo/video.lua                           # play, hot reload on s
 
 Everything it shows is data baked by `bake/main.odin` into
 `media/bake.json`, against the ocurves and ovg checkouts beside this one
-(ocurves v0.1.4, ovg v0.1.26), which prints every number the video shows:
+(ocurves v0.1.5, ovg v0.1.33), which prints every number the video shows:
 
 ```sh
 sh demo/fetch.sh                                                   # once: Adwaita Sans, SHA-256 checked

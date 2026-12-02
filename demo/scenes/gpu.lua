@@ -48,7 +48,7 @@ local function render(f, lb)
       align = "center", font = ui.MONO, size = 22, fill = ui.DIM, opacity = prog(lb, pops[2], pops[2] + 0.2) }
   end
   ui.caption(lb, 5, "One coverage function, twice: a shader includes curves.glsl and reads the same words.",
-    "both sides measured at ocurves v0.1.4 (bake/main.odin)")
+    "both sides measured at ocurves v0.1.5 (bake/main.odin)")
 end
 
 return { name = "GPU twin", start = T.GPU, stop = T.OUTRO, render = render }
