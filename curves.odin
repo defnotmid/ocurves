@@ -23,8 +23,8 @@
 // the anisotropic footprints of 3D), up to the non-zero rule where contours
 // overlap within the pixel: the signed area counts an overlap twice.
 //
-// A built shape is one block of 32-bit words, read as is from a storage
-// buffer (std430: an array of uint; coordinates are float32 bit patterns);
+// A built shape is one block of 32-bit words, read as is from a GPU buffer
+// (an array of uint; coordinates are float32 bit patterns);
 // every offset is relative to the shape's first word, so one buffer holds
 // many shapes:
 //

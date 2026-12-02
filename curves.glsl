@@ -8,11 +8,11 @@
 // documented in curves.odin, and CURVES_FORMAT is its curves.FORMAT. The
 // curves package ships this file as curves.GLSL.
 //
-// It binds nothing: the host defines how a word is read, over the buffer it
-// binds, for example
+// It binds nothing: the host defines how a word is read, for example
+// through a readonly pointer in oksl's push block,
 //
-//	layout(std430) readonly buffer Shape_Words { uint words[]; } shapeWords;
-//	uint curves_word(uint i) { return shapeWords.words[i]; }
+//	push Push { readonly uint* words; ... } pc;
+//	uint curves_word(uint i) { return pc.words[i]; }
 //
 // Everything is highp (32-bit).
 
