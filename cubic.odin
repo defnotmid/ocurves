@@ -1,6 +1,7 @@
 package curves
 
 import "core:math"
+import "core:math/linalg"
 
 // One cubic Bézier's math, for f32 and f64 points alike: what every
 // producer and consumer of cubics shares (the builder and the boolean here,
@@ -41,7 +42,12 @@ cubic_from_quad :: #force_inline proc "contextless" (p0, c, p1: [2]$T) -> [4][2]
 // sqrt(3)/36 |p3 - 3 p2 + 3 p1 - p0| / n^3.
 cubic_quad_count :: proc "contextless" (p: [4]Vec2, tol: f32) -> int {
 	d := p[3] - 3 * p[2] + 3 * p[1] - p[0]
-	e := math.sqrt(f32(3)) / 36 * math.hypot(d.x, d.y)
+	e := math.sqrt(f32(3)) / 36 * linalg.length(d)
+	// The cap, and for an |d| past f32's squares (inf) or a non-finite point
+	// (NaN) too, where the conversion below would be undefined.
+	if !(e / tol <= 64 * 64 * 64) {
+		return 64
+	}
 	return clamp(int(math.ceil(math.cbrt(e / tol))), 1, 64)
 }
 
