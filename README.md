@@ -140,7 +140,7 @@ odin test glsl_test -collection:deps=.. -vet -strict-style   # with oksl cloned 
 ```
 
 `glsl_test` checks `curves.glsl` against `curves.odin`. It compiles the
-GLSL with [oksl](https://github.com/defnotmid/oksl) (v0.1.25 in CI) and runs
+GLSL with [oksl](https://github.com/defnotmid/oksl) (v0.1.35 in CI) and runs
 it on oksl's CPU runner, reading the words through a pointer in the push
 block. The inputs are 96 random outlined shapes (open and closed contours,
 both fill rules) under six pixel maps (axis-aligned, flipped, rotated,
